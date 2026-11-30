@@ -1,5 +1,6 @@
 import pytest
 from .conftest import DEFAULT_RATES
+from pyrate_limiter import BucketAsyncWrapper
 from pyrate_limiter import Limiter
 from pyrate_limiter import SingleBucketFactory
 
@@ -71,3 +72,26 @@ async def test_multiple_bucket_closes_limiter(
             limiter.close()
         bucket.close()
     bucket.close()
+
+
+@pytest.mark.asyncio
+async def test_limiter_close_closes_a_wrapped_bucket(
+    create_bucket,
+):
+    # Makes sure closing a limiter over BucketAsyncWrapper reaches the wrapped bucket
+
+    bucket = await create_bucket(DEFAULT_RATES)
+
+    calls = []
+    real_close = bucket.close
+
+    def spy():
+        calls.append(bucket)
+        real_close()
+
+    bucket.close = spy
+
+    limiter = Limiter(BucketAsyncWrapper(bucket))
+    limiter.close()
+
+    assert calls, "Limiter.close() must close the bucket inside BucketAsyncWrapper"

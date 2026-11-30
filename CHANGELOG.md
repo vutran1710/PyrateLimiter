@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   that reached Redis after a newer one (from another process, for example) left
   the newer ones out and could be admitted over the limit. It now counts up to
   `+inf`, like `InMemoryBucket` and the SQLite and Postgres buckets.
+- **`Limiter.close()` did not close a bucket inside `BucketAsyncWrapper`.** The
+  wrapper passed the bucket's read and write methods through but not `close()`,
+  which fell back to the empty base class method. A wrapped SQLite bucket kept
+  its connection open after `limiter.close()`, and
+  `with BucketAsyncWrapper(bucket):` did the same. The wrapper now closes the
+  bucket it wraps.
 
 ## [4.6.0]
 
