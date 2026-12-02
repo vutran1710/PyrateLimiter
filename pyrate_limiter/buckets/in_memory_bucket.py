@@ -1,6 +1,6 @@
 """Naive bucket implementation using built-in list"""
 
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from operator import attrgetter
 from threading import RLock
 from typing import List, Optional
@@ -71,7 +71,12 @@ class InMemoryBucket(AbstractBucket):
 
             self._record(item, ADMITTED)
 
-            if item.weight > 1:
+            if self.items and item.timestamp < self.items[-1].timestamp:
+                # An item stamped before the newest one (another thread, a
+                # custom clock) goes in timestamp order: the bisects rely on it.
+                idx = bisect_right(self.items, item.timestamp, key=_by_timestamp)
+                self.items[idx:idx] = [item] * max(item.weight, 1)
+            elif item.weight > 1:
                 self.items.extend([item for _ in range(item.weight)])
             else:
                 self.items.append(item)

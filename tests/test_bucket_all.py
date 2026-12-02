@@ -298,3 +298,27 @@ async def test_bucket_counts_newer_items(create_bucket):
     assert await bucket.put(RateItem("item", now + 1)) is True
     assert await bucket.put(RateItem("item", now)) is False
     assert await bucket.count() == 1
+
+
+@pytest.mark.asyncio
+async def test_bucket_orders_late_items(create_bucket):
+    """An item that arrives after a newer one is counted in timestamp order,
+    so a later window still sees both"""
+    bucket = BucketAsyncWrapper(await create_bucket([Rate(2, 100)]))
+    now = bucket.now()
+
+    results = [await bucket.put(RateItem("item", now + offset)) for offset in (100, 0, 101, 102)]
+    assert results == [True, True, True, False]
+    assert await bucket.count() == 3
+
+
+@pytest.mark.asyncio
+async def test_bucket_orders_late_weighted_items(create_bucket):
+    """A late item with weight > 1 is counted in timestamp order too"""
+    bucket = BucketAsyncWrapper(await create_bucket([Rate(3, 100)]))
+    now = bucket.now()
+
+    puts = [(100, 1), (0, 2), (101, 1), (102, 1), (103, 1)]
+    results = [await bucket.put(RateItem("item", now + offset, weight=weight)) for offset, weight in puts]
+    assert results == [True, True, True, True, False]
+    assert await bucket.count() == 5
