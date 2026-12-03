@@ -11,7 +11,14 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   script counted the window with `ZCOUNT bucket window_start now`, so an item
   that reached Redis after a newer one (from another process, for example) left
   the newer ones out and could be admitted over the limit. It now counts up to
-  `+inf`, like `InMemoryBucket` and the SQLite and Postgres buckets.
+  `+inf`, like the SQLite and Postgres buckets.
+- **`InMemoryBucket` could admit over the limit after an out-of-order item.**
+  `put()` appended every admitted item, but its window lookups assume the list
+  is sorted by timestamp. An item stamped late (by an async retry, a custom
+  clock or a custom factory) left it unsorted. With `Rate(2, 100)`, puts at
+  1100, 1000, 1101 and 1102 admitted all four, where SQLite and Redis refuse
+  the last. It now inserts such an item in timestamp order, which also fixes
+  `MultiprocessBucket`.
 - **`Limiter.close()` did not close a bucket inside `BucketAsyncWrapper`.** The
   wrapper passed the bucket's read and write methods through but not `close()`,
   which fell back to the empty base class method. A wrapped SQLite bucket kept
