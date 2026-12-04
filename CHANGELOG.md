@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   1100, 1000, 1101 and 1102 admitted all four, where SQLite and Redis refuse
   the last. It now inserts such an item in timestamp order, which also fixes
   `MultiprocessBucket`.
+- **`Limiter.close()` did not close a bucket inside `BucketAsyncWrapper`.** The
+  wrapper passed the bucket's read and write methods through but not `close()`,
+  which fell back to the empty base class method. A wrapped SQLite bucket kept
+  its connection open after `limiter.close()`, and
+  `with BucketAsyncWrapper(bucket):` did the same. The wrapper now closes the
+  bucket it wraps.
 
 ## [4.6.0]
 

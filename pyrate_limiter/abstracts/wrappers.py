@@ -73,6 +73,10 @@ class BucketAsyncWrapper(AbstractBucket):
     def now(self) -> int:
         return self.bucket.now()
 
+    def close(self) -> None:
+        # The wrapper holds no resources of its own; release the wrapped bucket's.
+        self.bucket.close()
+
     @property
     def failing_rate(self):
         return self.bucket.failing_rate
