@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 ## [Unreleased]
 
 ### Fixed
+- **`try_acquire_async` held its `asyncio.Lock` while sleeping.** A call that
+  had to wait kept the limiter's lock for the whole sleep, so every other
+  `try_acquire_async` on that limiter (another key, `blocking=False`,
+  `timeout=0`) waited behind it. The lock is now released during the sleep and
+  taken again around each `put()`, as the sync path has done since #301.
 - **`RedisBucket` did not count items newer than the one being put.** The Lua
   script counted the window with `ZCOUNT bucket window_start now`, so an item
   that reached Redis after a newer one (from another process, for example) left

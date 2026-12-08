@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import wraps
 from inspect import isawaitable, iscoroutine, iscoroutinefunction
 from threading import RLock, local
@@ -21,6 +22,29 @@ T = TypeVar("T")
 # Sentinel: "no bucket obtained yet" for _acquire_co (None is a valid arg).
 _UNSET: Any = object()
 
+
+class _AsyncLockHold:
+    """An ``asyncio.Lock`` that one acquire can give up during its sleep.
+
+    ``held`` tracks ownership, so a call cancelled while it sleeps or while it
+    waits to get the lock back does not release a lock it no longer holds.
+    """
+
+    def __init__(self, lock: asyncio.Lock):
+        self._lock = lock
+        self._held = False
+
+    async def acquire(self) -> None:
+        await self._lock.acquire()
+        self._held = True
+
+    def release(self) -> None:
+        if self._held:
+            self._held = False
+            self._lock.release()
+
+# The hold of the ``try_acquire_async`` call running in this task, if any.
+_async_lock_hold: ContextVar[Optional[_AsyncLockHold]] = ContextVar("_async_lock_hold", default=None)
 
 class LockLike(Protocol):
     def acquire(self, blocking: bool = ..., timeout: Union[float, int, None] = ...) -> bool: ...
@@ -248,9 +272,15 @@ class Limiter:
                     d = sleep_ms
 
                     secs, timed_out = _plan_delay_step(deadline, d)
+                    # Like the sync path (#301): other calls must not wait out this sleep.
+                    hold = _async_lock_hold.get()
+                    if hold is not None:
+                        hold.release()
                     await asyncio.sleep(secs)
                     if timed_out:
                         raise TimeoutError()
+                    if hold is not None:
+                        await hold.acquire()  # each put()/waiting() pair runs under the lock
 
                     refreshed = self.bucket_factory.wrap_item(item.name, item.weight)
                     refreshed = await refreshed if isawaitable(refreshed) else refreshed
@@ -487,13 +517,18 @@ class Limiter:
             raise RuntimeError("Can't set timeout with non-blocking")
 
         async def run():
-            lock = self._get_async_lock()
-            async with lock:
+            hold = _AsyncLockHold(self._get_async_lock())
+            await hold.acquire()
+            token = _async_lock_hold.set(hold)
+            try:
                 # Pass timeout through so the internal deadline governs the wait
                 # (mirrors sync try_acquire). This makes timeout=0 a non-waiting
                 # attempt instead of asyncio.wait_for(timeout=0) failing before
                 # the acquire can even run.
                 return await self._acquire_async(blocking=blocking, name=name, weight=weight, timeout=timeout)
+            finally:
+                _async_lock_hold.reset(token)
+                hold.release()
 
         try:
             if timeout > 0:

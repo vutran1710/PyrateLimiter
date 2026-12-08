@@ -675,7 +675,7 @@ class MyFactory(BucketFactory):
 
 ### Concurrency
 
-Locking is handled at the `Limiter` level. `try_acquire` takes a thread `RLock`; `try_acquire_async` takes a loop-local `asyncio.Lock` in front of the `RLock`; `MultiprocessBucket` adds a multiprocessing lock on top. (`SQLiteBucket` manages its own locking.)
+Locking is handled at the `Limiter` level. `try_acquire` takes a thread `RLock`; `try_acquire_async` takes a loop-local `asyncio.Lock` in front of the `RLock` (released while a call sleeps, like the `RLock`); `MultiprocessBucket` adds a multiprocessing lock on top. (`SQLiteBucket` manages its own locking.)
 
 ### Custom backends
 
