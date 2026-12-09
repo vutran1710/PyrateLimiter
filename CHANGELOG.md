@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **`clock=` argument on `InMemoryBucket` and `MultiprocessBucket`.** Both
+  stamp items with `MonotonicClock`, whose starting point is arbitrary, so a
+  `FixedWindow` hour started at a different moment than the wall-clock hour
+  (and than the SQLite, Redis and Postgres buckets, which use epoch time).
+  `InMemoryBucket(rates, algorithm=FixedWindow(), clock=WallClock())` now
+  resets on the hour. The default stays `MonotonicClock`, so a factory that
+  stamps items with its own `MonotonicClock` is unchanged. (#343)
+
 ### Fixed
 - **`RedisBucket` did not count items newer than the one being put.** The Lua
   script counted the window with `ZCOUNT bucket window_start now`, so an item

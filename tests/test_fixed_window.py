@@ -1,10 +1,11 @@
 """FixedWindow: wall-clock-aligned windows that reset, rather than rolling."""
 import importlib.util
+import time
 from typing import List
 
 import pytest
 
-from pyrate_limiter import Duration, FixedWindow, InMemoryBucket, Limiter, Rate, RateItem, SlidingWindowLog, id_generator
+from pyrate_limiter import Duration, FixedWindow, InMemoryBucket, Limiter, MonotonicClock, Rate, RateItem, SlidingWindowLog, WallClock, id_generator
 
 # ------------------------------------------------------------------ the math
 
@@ -218,3 +219,56 @@ def test_backends_agree_on_fixed_window(make_bucket):
     assert bucket.put(RateItem("a", 2000)) is True
 
     bucket.close()
+
+
+# ------------------------------------------------------------------ the clock
+
+def _wall_ms() -> int:
+    return time.time_ns() // 1_000_000
+
+
+def _make_local(kind: str, **kwargs):
+    rates = [Rate(1, Duration.HOUR)]
+
+    if kind == "mp":
+        from pyrate_limiter import MultiprocessBucket
+
+        return MultiprocessBucket.init(rates, algorithm=FixedWindow(), **kwargs)
+
+    return InMemoryBucket(rates, algorithm=FixedWindow(), **kwargs)
+
+
+@pytest.mark.parametrize("kind", ["inmemory", "mp"])
+def test_local_buckets_default_to_the_monotonic_clock(kind):
+    bucket = _make_local(kind)
+    assert isinstance(bucket._clock, MonotonicClock)
+
+
+@pytest.mark.parametrize("kind", ["inmemory", "mp"])
+def test_wall_clock_window_resets_on_the_hour(kind):
+    """With clock=WallClock() the window ends on the next wall-clock hour."""
+    bucket = _make_local(kind, clock=WallClock())
+
+    before = _wall_ms()
+    now = bucket.now()
+    after = _wall_ms()
+    assert before <= now <= after
+
+    assert bucket.put(RateItem("a", now)) is True
+    denied = RateItem("a", now)
+    assert bucket.put(denied) is False
+
+    next_hour = now - now % Duration.HOUR.value + Duration.HOUR.value
+    assert now + bucket.waiting(denied) == next_hour
+
+
+def test_factory_with_its_own_monotonic_clock_still_limits():
+    """README "Custom routing with BucketFactory": the factory stamps items with
+    its own MonotonicClock, the leaker calls leak(bucket.now()). The default
+    bucket clock must stay on that same scale, or leak drops the items early."""
+    factory_clock = MonotonicClock()
+    bucket = InMemoryBucket([Rate(1, Duration.HOUR)], algorithm=FixedWindow())
+
+    assert bucket.put(RateItem("a", factory_clock.now())) is True
+    assert bucket.leak(bucket.now()) == 0
+    assert bucket.put(RateItem("a", factory_clock.now())) is False

@@ -17,6 +17,7 @@ from pyrate_limiter import Limiter
 from pyrate_limiter import Rate
 from pyrate_limiter import SQLiteBucket
 from pyrate_limiter import SQLiteClock
+from pyrate_limiter import WallClock
 from pyrate_limiter.buckets.mp_bucket import MultiprocessBucket
 from pyrate_limiter import limiter_factory
 
@@ -75,6 +76,26 @@ def my_task_async(num_requests):
         )
 
     return asyncio.run(run_many_async_tasks())
+
+
+def init_process_bucket(bucket: AbstractBucket):
+    global BUCKET
+    BUCKET = bucket
+
+
+def bucket_clock_in_child():
+    assert BUCKET is not None
+    before = time.time_ns() // 1_000_000
+    now = BUCKET.now()
+    after = time.time_ns() // 1_000_000
+    return type(BUCKET._clock).__name__, before <= now <= after
+
+
+def test_mp_bucket_clock_reaches_the_child_process():
+    bucket = MultiprocessBucket.init([Rate(1, Duration.HOUR)], clock=WallClock())
+
+    with ProcessPoolExecutor(max_workers=1, initializer=init_process_bucket, initargs=(bucket,)) as executor:
+        assert executor.submit(bucket_clock_in_child).result() == ("WallClock", True)
 
 
 def test_mp_bucket():

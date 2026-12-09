@@ -8,6 +8,7 @@ from typing import List, Optional
 from ..abstracts.algorithm import ADMITTED, Decision, LogAlgorithm
 from ..abstracts.bucket import AbstractBucket
 from ..abstracts.rate import Rate, RateItem
+from ..clocks import AbstractClock
 
 # Items are kept sorted by timestamp ascending; key for bisect lookups.
 _by_timestamp = attrgetter("timestamp")
@@ -15,7 +16,8 @@ _by_timestamp = attrgetter("timestamp")
 
 class InMemoryBucket(AbstractBucket):
     """Simple In-memory Bucket using native list
-    Clock can be either `time.time` or `time.monotonic`
+    Clock defaults to `MonotonicClock`; pass `clock=WallClock()` for windows
+    aligned to the wall clock, e.g. `FixedWindow` resetting on the hour
     When leak, clock is required
     Pros: fast, safe, and precise
     Cons: since it resides in local memory, the data is not persistent, nor scalable
@@ -26,11 +28,19 @@ class InMemoryBucket(AbstractBucket):
     failing_rate: Optional[Rate]
     is_async = False
 
-    def __init__(self, rates: List[Rate], algorithm: Optional[LogAlgorithm] = None):
+    def __init__(
+        self,
+        rates: List[Rate],
+        algorithm: Optional[LogAlgorithm] = None,
+        clock: Optional[AbstractClock] = None,
+    ):
         super().__init__()
 
         if algorithm is not None:
             self._algorithm = algorithm
+
+        if clock is not None:
+            self._clock = clock
 
         self.rates = rates  # AbstractBucket.rates setter sorts + validates
         self.items = []

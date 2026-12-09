@@ -214,9 +214,9 @@ Every bucket takes an `algorithm=`. The default is a **sliding window log**:
 exact, but it stores one entry per consumed unit.
 
 ```python
-from pyrate_limiter import FixedWindow, InMemoryBucket, Rate, Duration
+from pyrate_limiter import FixedWindow, InMemoryBucket, Rate, Duration, WallClock
 
-bucket = InMemoryBucket([Rate(100, Duration.HOUR)], algorithm=FixedWindow())
+bucket = InMemoryBucket([Rate(100, Duration.HOUR)], algorithm=FixedWindow(), clock=WallClock())
 ```
 
 | Algorithm | Stores | Trade-off |
@@ -234,6 +234,13 @@ bucket = InMemoryBucket([Rate(3, Duration.SECOND)], algorithm=FixedWindow())
 # 3 requests just before the boundary, 3 more just after it:
 # 6 requests inside ~100ms, both windows within their limit.
 ```
+
+Windows line up with the bucket's clock. `InMemoryBucket` and
+`MultiprocessBucket` default to `MonotonicClock`, whose starting point is
+arbitrary (often boot), so pass `clock=WallClock()` for a window that starts on
+the hour. `WallClock` follows system time, so a clock change moves the window.
+SQLite, Redis and Postgres buckets already use epoch time. If a factory stamps
+items with its own clock, use the same clock for the bucket.
 
 ### GCRA / Token bucket
 
@@ -652,7 +659,7 @@ bucket = InMemoryBucket([Rate(5, Duration.SECOND)])
 bucket._clock = RedisClock(redis_client)
 ```
 
-Built-in clocks: `MonotonicClock` (default), `MonotonicAsyncClock`, `PostgresClock`, `SQLiteClock`.
+Built-in clocks: `MonotonicClock` (default), `WallClock`, `MonotonicAsyncClock`, `PostgresClock`, `SQLiteClock`.
 
 ### Leaking
 
