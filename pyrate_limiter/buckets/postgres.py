@@ -73,9 +73,6 @@ class Queries:
     LEAK = """
     DELETE FROM {table} WHERE item_timestamp < TO_TIMESTAMP(%s)
     """
-    LEAK_COUNT = """
-    SELECT COUNT(*) FROM {table} WHERE item_timestamp < TO_TIMESTAMP(%s)
-    """
 
 
 class PostgresBucket(AbstractBucket):
@@ -118,7 +115,6 @@ class PostgresBucket(AbstractBucket):
         self._q_flush = sql.SQL(Queries.FLUSH).format(table=tbl)
         self._q_peek = sql.SQL(Queries.PEEK).format(table=tbl)
         self._q_leak = sql.SQL(Queries.LEAK).format(table=tbl)
-        self._q_leak_count = sql.SQL(Queries.LEAK_COUNT).format(table=tbl)
 
         self._create_table()
 
@@ -204,16 +200,12 @@ class PostgresBucket(AbstractBucket):
         if lower_bound <= 0:
             return 0
 
-        count = 0
         lower_bound_seconds = lower_bound / 1000
 
         with self._get_conn() as conn:
-            cur = conn.execute(self._q_leak_count, (lower_bound_seconds,))
-            result = cur.fetchone()
-
-            if result:
-                conn.execute(self._q_leak, (lower_bound_seconds,))
-                count = int(result[0])
+            cur = conn.execute(self._q_leak, (lower_bound_seconds,))
+            count = cur.rowcount
+            cur.close()
 
         return count
 
