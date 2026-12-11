@@ -34,11 +34,7 @@ class Queries:
     PUT_ITEM = """
     INSERT INTO '{table}' (name, item_timestamp) VALUES (?, ?)
     """
-    LEAK = """
-    DELETE FROM "{table}" WHERE rowid IN (
-    SELECT rowid FROM "{table}" ORDER BY item_timestamp ASC LIMIT {count});
-    """.strip()
-    COUNT_BEFORE_LEAK = """SELECT COUNT(*) FROM '{table}' WHERE item_timestamp < {lower_bound}"""
+    LEAK = """DELETE FROM "{table}" WHERE item_timestamp < ?"""
     FLUSH = """DELETE FROM '{table}'"""
     # The below sqls are for testing only
     DROP_TABLE = "DROP TABLE IF EXISTS '{table}'"
@@ -181,14 +177,9 @@ class SQLiteBucket(AbstractBucket):
                 return 0
 
             assert current_timestamp is not None
-            query = Queries.COUNT_BEFORE_LEAK.format(
-                table=self.table,
-                lower_bound=self._algorithm.leak_bound(self.rates, current_timestamp),
-            )
-            cur = self.conn.execute(query)
-            count = cur.fetchone()[0]
-            query = Queries.LEAK.format(table=self._escaped_table, count=count)
-            cur.execute(query)
+            query = Queries.LEAK.format(table=self._escaped_table)
+            cur = self.conn.execute(query, (self._algorithm.leak_bound(self.rates, current_timestamp),))
+            count = cur.rowcount
             cur.close()
             self.conn.commit()
             return count
