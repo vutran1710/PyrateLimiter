@@ -20,7 +20,7 @@ class RateLimitedRequestsSession(Session):
         Initialize the rate-limited session.
 
         Args:
-            limiter: Object exposing ``try_acquire(str) -> None`` that blocks/raises when over limit.
+            limiter: Limiter with a synchronous bucket; blocks when over limit.
             name: Token/key used by the limiter to bucket this session's requests.
             ``**_``: Ignored; accepted for API compatibility.
         """
@@ -40,7 +40,7 @@ class RateLimitedRequestsSession(Session):
         Returns:
             :class:`requests.Response` returned by the underlying session.
         """
-        self._limiter.try_acquire(self._name)
+        self._limiter._try_acquire(self._name, 1, blocking=True, _allow_async_result=False, _sync_context="session")
         return super().request(method, url, *args, **kwargs)
 
     def close(self) -> None:

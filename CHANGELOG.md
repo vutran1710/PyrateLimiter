@@ -28,6 +28,12 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   1100, 1000, 1101 and 1102 admitted all four, where SQLite and Redis refuse
   the last. It now inserts such an item in timestamp order, which also fixes
   `MultiprocessBucket`.
+- **The sync HTTP helpers sent requests unlimited over an async bucket.**
+  `RateLimiterTransport` (HTTPX, HTTPX2) and `RateLimitedRequestsSession`
+  called `try_acquire()` and dropped its result, which for an async bucket is
+  an awaitable nothing awaited, so every request was sent without waiting for
+  the limit. They now raise `RuntimeError`, as `as_decorator()` and
+  `limited_iter()` do on a sync call.
 - **`Limiter.close()` did not close a bucket inside `BucketAsyncWrapper`.** The
   wrapper passed the bucket's read and write methods through but not `close()`,
   which fell back to the empty base class method. A wrapped SQLite bucket kept
