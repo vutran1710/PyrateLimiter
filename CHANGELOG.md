@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   stamps items with its own `MonotonicClock` is unchanged. (#343)
 
 ### Fixed
+- **`PostgresBucket` could not take a weight above 32767.** The table stored
+  `weight` as `SMALLINT`, so `put()` with a larger weight (a token or byte
+  budget, for example) failed with `smallint out of range`. New tables use
+  `INTEGER`. A table created by an older version keeps `SMALLINT`, and still
+  rejects those weights, until it is altered:
+  `ALTER TABLE <table> ALTER COLUMN weight TYPE INTEGER`.
 - **`RedisBucket` did not count items newer than the one being put.** The Lua
   script counted the window with `ZCOUNT bucket window_start now`, so an item
   that reached Redis after a newer one (from another process, for example) left
