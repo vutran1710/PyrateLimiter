@@ -39,7 +39,7 @@ class Queries:
     CREATE_BUCKET_TABLE = """
     CREATE TABLE IF NOT EXISTS {table} (
         name VARCHAR,
-        weight SMALLINT,
+        weight INTEGER,
         item_timestamp TIMESTAMP
     )
     """

@@ -252,3 +252,20 @@ def test_peek_timestamp_matches_put_outside_utc():
         finally:
             with pool.connection() as conn:
                 conn.execute(f"DROP TABLE IF EXISTS ratelimit___{table}")
+
+
+@pytest.mark.postgres
+def test_put_weight_above_smallint_range(postgres_pool):
+    """A weight past 32767 (e.g. a token or byte budget) is admitted like it is
+    on the other buckets, instead of failing the insert with a SMALLINT
+    overflow."""
+    from pyrate_limiter import id_generator
+
+    table = f"test_weight_{id_generator()}"
+    bucket = PostgresBucket(postgres_pool, table, [Rate(100_000, Duration.MINUTE)])
+    try:
+        assert bucket.put(RateItem("item", bucket.now(), weight=40_000))
+        assert bucket.count() == 40_000
+    finally:
+        with postgres_pool.connection() as conn:
+            conn.execute(f"DROP TABLE IF EXISTS ratelimit___{table}")
