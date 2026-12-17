@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   stamps items with its own `MonotonicClock` is unchanged. (#343)
 
 ### Fixed
+- **`SQLiteBucket` did not take a table name with a single quote.** Some
+  queries wrote the name between single quotes without escaping it, so
+  `init_from_file(table="it's")` failed with a syntax error, and a name with
+  two single quotes in a row created one table and then looked for another.
+  Every query now writes the name as a double-quoted identifier with its
+  quotes escaped, as `leak()` and `peek()` already did.
 - **`PostgresBucket` could not take a weight above 32767.** The table stored
   `weight` as `SMALLINT`, so `put()` with a larger weight (a token or byte
   budget, for example) failed with `smallint out of range`. New tables use

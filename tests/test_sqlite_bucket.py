@@ -49,7 +49,16 @@ def test_sqlite_leak_after_close_is_safe():
 
 
 @pytest.mark.sqlite
-@pytest.mark.parametrize("table", ['quoted"bucket', 'bucket" ORDER BY item_timestamp ASC --'])
+@pytest.mark.parametrize(
+    "table",
+    [
+        'quoted"bucket',
+        'bucket" ORDER BY item_timestamp ASC --',
+        "quoted'bucket",
+        "quoted''bucket",
+        "bucket' ORDER BY item_timestamp ASC --",
+    ],
+)
 def test_sqlite_quoted_table(tmp_path, table):
     bucket = SQLiteBucket.init_from_file(
         [Rate(2, Duration.SECOND)], table=table, db_path=str(tmp_path / "bucket.sqlite")
@@ -68,5 +77,7 @@ def test_sqlite_quoted_table(tmp_path, table):
         assert remaining is not None
         assert (remaining.name, remaining.timestamp) == ("second", 1100)
         assert bucket.peek(1) is None
+        bucket.flush()
+        assert bucket.count() == 0
     finally:
         bucket.close()

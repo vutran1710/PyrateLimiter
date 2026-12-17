@@ -19,33 +19,33 @@ logger = logging.getLogger(__name__)
 
 class Queries:
     CREATE_BUCKET_TABLE = """
-    CREATE TABLE IF NOT EXISTS '{table}' (
+    CREATE TABLE IF NOT EXISTS "{table}" (
         name VARCHAR,
         item_timestamp INTEGER
     )
     """
     CREATE_INDEX_ON_TIMESTAMP = """
-    CREATE INDEX IF NOT EXISTS '{index_name}' ON '{table_name}' (item_timestamp)
+    CREATE INDEX IF NOT EXISTS "{index_name}" ON "{table_name}" (item_timestamp)
     """
     COUNT_BEFORE_INSERT = """
-    SELECT :interval{index} as interval, COUNT(*) FROM '{table}'
+    SELECT :interval{index} as interval, COUNT(*) FROM "{table}"
     WHERE item_timestamp >= :start{index}
     """
     PUT_ITEM = """
-    INSERT INTO '{table}' (name, item_timestamp) VALUES (?, ?)
+    INSERT INTO "{table}" (name, item_timestamp) VALUES (?, ?)
     """
     LEAK = """DELETE FROM "{table}" WHERE item_timestamp < ?"""
-    FLUSH = """DELETE FROM '{table}'"""
+    FLUSH = 'DELETE FROM "{table}"'
     # The below sqls are for testing only
-    DROP_TABLE = "DROP TABLE IF EXISTS '{table}'"
-    DROP_INDEX = "DROP INDEX IF EXISTS '{index}'"
-    COUNT_ALL = "SELECT COUNT(*) FROM '{table}'"
-    GET_ALL_ITEM = "SELECT * FROM '{table}' ORDER BY item_timestamp ASC"
-    GET_FIRST_ITEM = "SELECT name, item_timestamp FROM '{table}' ORDER BY item_timestamp ASC"
+    DROP_TABLE = 'DROP TABLE IF EXISTS "{table}"'
+    DROP_INDEX = 'DROP INDEX IF EXISTS "{index}"'
+    COUNT_ALL = 'SELECT COUNT(*) FROM "{table}"'
+    GET_ALL_ITEM = 'SELECT * FROM "{table}" ORDER BY item_timestamp ASC'
+    GET_FIRST_ITEM = 'SELECT name, item_timestamp FROM "{table}" ORDER BY item_timestamp ASC'
     GET_LAG = """
     SELECT (strftime ('%s', 'now') || substr(strftime ('%f', 'now'), 4)) - (
     SELECT item_timestamp
-    FROM '{table}'
+    FROM "{table}"
     ORDER BY item_timestamp
     ASC
     LIMIT 1
@@ -109,7 +109,7 @@ class SQLiteBucket(AbstractBucket):
         for index, rate in enumerate(self.rates):
             parameters[f"interval{index}"] = rate.interval
             parameters[f"start{index}"] = self._algorithm.window_start(rate, current_timestamp)
-            query = Queries.COUNT_BEFORE_INSERT.format(table=self.table, index=index)
+            query = Queries.COUNT_BEFORE_INSERT.format(table=self._escaped_table, index=index)
             full_query.append(query)
 
         join_full_query = " union ".join(full_query) if len(full_query) > 1 else full_query[0]
@@ -143,7 +143,7 @@ class SQLiteBucket(AbstractBucket):
 
             # Bind name + timestamp as parameters; never interpolate the
             # user-supplied name into SQL (injection / quote-crash).
-            query = Queries.PUT_ITEM.format(table=self.table)
+            query = Queries.PUT_ITEM.format(table=self._escaped_table)
             rows = [(item.name, item.timestamp)] * item.weight
             self.conn.executemany(query, rows).close()
             self.conn.commit()
@@ -186,14 +186,14 @@ class SQLiteBucket(AbstractBucket):
 
     def flush(self) -> None:
         with self.lock:
-            self.conn.execute(Queries.FLUSH.format(table=self.table)).close()
+            self.conn.execute(Queries.FLUSH.format(table=self._escaped_table)).close()
             self.conn.commit()
             self.failing_rate = None
             self._last_wait = None
 
     def count(self) -> int:
         with self.lock:
-            cur = self.conn.execute(Queries.COUNT_ALL.format(table=self.table))
+            cur = self.conn.execute(Queries.COUNT_ALL.format(table=self._escaped_table))
             ret = cur.fetchone()[0]
             cur.close()
             return ret
@@ -270,12 +270,15 @@ class SQLiteBucket(AbstractBucket):
                 # https://www.sqlite.org/pragma.html#pragma_synchronous
                 cur.execute("PRAGMA synchronous=NORMAL;")
 
+            # The name goes inside a double-quoted identifier, as in _escaped_table
+            escaped_table = table.replace('"', '""')
+
             if create_new_table:
-                cur.execute(Queries.CREATE_BUCKET_TABLE.format(table=table))
+                cur.execute(Queries.CREATE_BUCKET_TABLE.format(table=escaped_table))
 
             create_idx_query = Queries.CREATE_INDEX_ON_TIMESTAMP.format(
-                index_name=f"idx_{table}_rate_item_timestamp",
-                table_name=table,
+                index_name=f"idx_{escaped_table}_rate_item_timestamp",
+                table_name=escaped_table,
             )
 
             cur.execute(create_idx_query)
