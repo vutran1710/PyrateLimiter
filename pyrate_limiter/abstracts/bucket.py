@@ -12,7 +12,7 @@ from typing import Any, Awaitable, Dict, List, Optional, Tuple, Type, Union
 
 from ..clocks import AbstractClock, MonotonicClock
 from ..utils import enforce_rate_list
-from .algorithm import Decision, LogAlgorithm, SlidingWindowLog
+from .algorithm import ADMITTED, Decision, LogAlgorithm, SlidingWindowLog
 from .rate import Rate, RateItem
 
 logger = logging.getLogger("pyrate_limiter")
@@ -71,14 +71,16 @@ class AbstractBucket(ABC):
         Every put() path must funnel through here - including trivial admits -
         so a previous denial can never stay visible.
         """
-        self.failing_rate = decision.failing_rate
+        failing_rate = self.failing_rate = decision.failing_rate
+        retry_after_ms = decision.retry_after_ms
 
-        if decision.retry_after_ms is None:
+        if retry_after_ms is None:
             self._last_wait = None
         else:
-            self._last_wait = (item.weight, item.timestamp + decision.retry_after_ms)
+            self._last_wait = (item.weight, item.timestamp + retry_after_ms)
 
-        return decision.allowed
+        # Same as decision.allowed, without the property call.
+        return failing_rate is None
 
     def _recorded_wait(self, item: RateItem) -> Optional[int]:
         """Last put()'s retry-after, if it was for this same weight."""
@@ -103,7 +105,8 @@ class AbstractBucket(ABC):
         """
         result = self.put(item)
 
-        if isawaitable(result):
+        # Sync buckets return a bool: the isinstance check skips the awaitable probe.
+        if not isinstance(result, bool) and isawaitable(result):
 
             async def _await_decision() -> Decision:
                 await result
@@ -115,7 +118,7 @@ class AbstractBucket(ABC):
 
     def _decision(self, item: RateItem) -> Decision:
         if item.weight == 0 or self.failing_rate is None:
-            return Decision()
+            return ADMITTED
 
         return Decision(failing_rate=self.failing_rate, retry_after_ms=self._recorded_wait(item))
 
@@ -172,24 +175,23 @@ class AbstractBucket(ABC):
 
         bound_item = self.peek(offset)
 
-        def _calc_waiting(inner_bound_item: Optional[RateItem]) -> int:
-            blocking = None if inner_bound_item is None else inner_bound_item.timestamp
-            return self._algorithm.retry_after(failing_rate, item.timestamp, blocking)
-
-        async def _calc_waiting_async() -> int:
-            nonlocal bound_item
-
-            while isawaitable(bound_item):
-                bound_item = await bound_item
-
-            assert bound_item is None or isinstance(bound_item, RateItem)
-            return _calc_waiting(bound_item)
-
         if isawaitable(bound_item):
+            # Closures only for async backends; the sync path computes inline.
+            async def _calc_waiting_async() -> int:
+                nonlocal bound_item
+
+                while isawaitable(bound_item):
+                    bound_item = await bound_item
+
+                assert bound_item is None or isinstance(bound_item, RateItem)
+                blocking = None if bound_item is None else bound_item.timestamp
+                return self._algorithm.retry_after(failing_rate, item.timestamp, blocking)
+
             return _calc_waiting_async()
 
         assert bound_item is None or isinstance(bound_item, RateItem)
-        return _calc_waiting(bound_item)
+        blocking = None if bound_item is None else bound_item.timestamp
+        return self._algorithm.retry_after(failing_rate, item.timestamp, blocking)
 
     def limiter_lock(self) -> Optional[object]:  # type: ignore
         """An additional lock to be used by Limiter in-front of the thread lock.

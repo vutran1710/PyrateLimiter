@@ -6,7 +6,7 @@ from multiprocessing import RLock as MpRLock
 from threading import RLock
 from typing import Awaitable, List, Optional, Union
 
-from ..abstracts.algorithm import ADMITTED, GCRA, State, StateAlgorithm
+from ..abstracts.algorithm import ADMITTED, GCRA, Decision, State, StateAlgorithm
 from ..abstracts.bucket import AbstractBucket
 from ..abstracts.rate import Rate, RateItem
 from ..abstracts.store import StateStore
@@ -120,7 +120,8 @@ class StateBucket(AbstractBucket):
 
         decision = self.store.check(self.algorithm, self.rates, item.timestamp, item.weight)
 
-        if isawaitable(decision):
+        # Sync stores return a Decision: the isinstance check skips the awaitable probe.
+        if not isinstance(decision, Decision) and isawaitable(decision):
 
             async def _await_decision() -> bool:
                 return self._record(item, await decision)

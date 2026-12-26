@@ -12,9 +12,9 @@ def validate_rate_list(rates: List[Rate]) -> bool:
     if not rates:
         return False
 
-    for idx, current_rate in enumerate(rates[1:]):
-        prev_rate = rates[idx]
+    prev_rate = rates[0]
 
+    for current_rate in rates[1:]:
         if current_rate.interval <= prev_rate.interval:
             return False
 
@@ -23,6 +23,8 @@ def validate_rate_list(rates: List[Rate]) -> bool:
 
         if (current_rate.limit / current_rate.interval) > (prev_rate.limit / prev_rate.interval):
             return False
+
+        prev_rate = current_rate
 
     return True
 
