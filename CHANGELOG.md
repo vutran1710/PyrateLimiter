@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   stamps items with its own `MonotonicClock` is unchanged. (#343)
 
 ### Fixed
+- **`try_acquire_async()` held its `asyncio.Lock` while sleeping.** A waiting
+  coroutine blocked every other call on the same limiter and event loop, so
+  `blocking=False` / `timeout=0` calls and unrelated keys stalled behind a full
+  key. The lock is now released across `asyncio.sleep()` and re-acquired before
+  the retry, matching the sync path. (#339)
 - **`PostgresBucket` could not take a weight above 32767.** The table stored
   `weight` as `SMALLINT`, so `put()` with a larger weight (a token or byte
   budget, for example) failed with `smallint out of range`. New tables use
