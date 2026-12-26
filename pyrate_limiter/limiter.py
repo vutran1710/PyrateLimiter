@@ -126,6 +126,33 @@ def _plan_delay_step(deadline: Optional[float], delay_ms: Union[int, float]) -> 
     return delay_ms / 1000, False
 
 
+class _AsyncLockHolder:
+    """Tracks ownership of the loop-local ``asyncio.Lock`` for one
+    ``try_acquire_async`` call so it can be released across ``asyncio.sleep``
+    and re-acquired before the next attempt (#339).
+    """
+
+    def __init__(self, lock: asyncio.Lock) -> None:
+        self._lock = lock
+        self._held = False
+
+    async def acquire(self) -> None:
+        await self._lock.acquire()
+        self._held = True
+
+    def release(self) -> None:
+        if self._held:
+            self._held = False
+            self._lock.release()
+
+    async def __aenter__(self) -> "_AsyncLockHolder":
+        await self.acquire()
+        return self
+
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self.release()
+
+
 class Limiter:
     """This class responsibility is to sum up all underlying logic
     and make working with async/sync functions easily
@@ -221,7 +248,13 @@ class Limiter:
         item.timestamp = refreshed.timestamp
 
     def _delay_waiter(
-        self, bucket: AbstractBucket, item: RateItem, blocking: bool, _force_async: bool = False, deadline: Optional[float] = None
+        self,
+        bucket: AbstractBucket,
+        item: RateItem,
+        blocking: bool,
+        _force_async: bool = False,
+        deadline: Optional[float] = None,
+        _async_lock: Optional[_AsyncLockHolder] = None,
     ) -> Union[bool, Awaitable[bool]]:
         """On `try_acquire` failed, handle delay"""
         assert bucket.failing_rate is not None
@@ -248,9 +281,13 @@ class Limiter:
                     d = sleep_ms
 
                     secs, timed_out = _plan_delay_step(deadline, d)
+                    if _async_lock is not None:
+                        _async_lock.release()
                     await asyncio.sleep(secs)
                     if timed_out:
                         raise TimeoutError()
+                    if _async_lock is not None:
+                        await _async_lock.acquire()
 
                     refreshed = self.bucket_factory.wrap_item(item.name, item.weight)
                     refreshed = await refreshed if isawaitable(refreshed) else refreshed
@@ -312,20 +349,41 @@ class Limiter:
                 delay = bucket.waiting(item)
 
     def handle_bucket_put(
-        self, bucket: AbstractBucket, item: RateItem, blocking: bool, _force_async: bool = False, deadline: Optional[float] = None
+        self,
+        bucket: AbstractBucket,
+        item: RateItem,
+        blocking: bool,
+        _force_async: bool = False,
+        deadline: Optional[float] = None,
+        _async_lock: Optional[_AsyncLockHolder] = None,
     ) -> Union[bool, Awaitable[bool]]:
         """Putting item into bucket"""
         acquire = bucket.put(item)
 
         if isawaitable(acquire):
-            return self._wait_after_async_put(bucket, item, acquire, blocking=blocking, deadline=deadline)
+            return self._wait_after_async_put(bucket, item, acquire, blocking=blocking, deadline=deadline, _async_lock=_async_lock)
 
         if acquire:
             return True
 
-        return self._delay_waiter(bucket, item, blocking=blocking, _force_async=_force_async, deadline=deadline)
+        return self._delay_waiter(
+            bucket,
+            item,
+            blocking=blocking,
+            _force_async=_force_async,
+            deadline=deadline,
+            _async_lock=_async_lock,
+        )
 
-    async def _wait_after_async_put(self, bucket, item, acquire, blocking, deadline=None):
+    async def _wait_after_async_put(
+        self,
+        bucket,
+        item,
+        acquire,
+        blocking,
+        deadline=None,
+        _async_lock: Optional[_AsyncLockHolder] = None,
+    ):
         """Resolve an awaitable ``put`` result, then run the (async) delay loop
         on failure.
 
@@ -338,7 +396,7 @@ class Limiter:
         if acquire_result:
             return True
 
-        result = self._delay_waiter(bucket, item, blocking=blocking, _force_async=True, deadline=deadline)
+        result = self._delay_waiter(bucket, item, blocking=blocking, _force_async=True, deadline=deadline, _async_lock=_async_lock)
         return await self._handle_async_result(result, deadline=deadline)
 
     def _blocking_retry_sync(
@@ -447,8 +505,24 @@ class Limiter:
 
         return _resolve_result(result)
 
-    async def _acquire_async(self, blocking, name, weight, timeout=-1):
-        return await self._handle_async_result(self._try_acquire(name, weight, blocking=blocking, timeout=timeout, _force_async=True))
+    async def _acquire_async(
+        self,
+        blocking,
+        name,
+        weight,
+        timeout=-1,
+        _async_lock: Optional[_AsyncLockHolder] = None,
+    ):
+        return await self._handle_async_result(
+            self._try_acquire(
+                name,
+                weight,
+                blocking=blocking,
+                timeout=timeout,
+                _force_async=True,
+                _async_lock=_async_lock,
+            )
+        )
 
     async def try_acquire_async(self, name: str = "pyrate", weight: int = 1, blocking: bool = True, timeout: int | float = -1) -> bool:
         """
@@ -488,12 +562,18 @@ class Limiter:
 
         async def run():
             lock = self._get_async_lock()
-            async with lock:
+            async with _AsyncLockHolder(lock) as holder:
                 # Pass timeout through so the internal deadline governs the wait
                 # (mirrors sync try_acquire). This makes timeout=0 a non-waiting
                 # attempt instead of asyncio.wait_for(timeout=0) failing before
                 # the acquire can even run.
-                return await self._acquire_async(blocking=blocking, name=name, weight=weight, timeout=timeout)
+                return await self._acquire_async(
+                    blocking=blocking,
+                    name=name,
+                    weight=weight,
+                    timeout=timeout,
+                    _async_lock=holder,
+                )
 
         try:
             if timeout > 0:
@@ -559,6 +639,7 @@ class Limiter:
         blocking: bool,
         _force_async: bool = False,
         deadline: Optional[float] = None,
+        _async_lock: Optional[_AsyncLockHolder] = None,
     ):
         """Async tail shared by every path where wrap_item()/get()/put() turned
         out to be awaitable.
@@ -579,7 +660,14 @@ class Limiter:
         bucket = await self._handle_async_result(bucket, deadline=deadline)
         assert isinstance(bucket, AbstractBucket), f"Invalid bucket: item: {this_item.name}"
 
-        result = self.handle_bucket_put(bucket, this_item, blocking=blocking, _force_async=_force_async, deadline=deadline)
+        result = self.handle_bucket_put(
+            bucket,
+            this_item,
+            blocking=blocking,
+            _force_async=_force_async,
+            deadline=deadline,
+            _async_lock=_async_lock,
+        )
         return await self._handle_async_result(result, deadline=deadline)
 
     async def _handle_async_result(self, result, deadline: Optional[float] = None):
@@ -642,6 +730,7 @@ class Limiter:
         _force_async: bool = False,
         _allow_async_result: bool = True,
         _sync_context: str = "decorator",
+        _async_lock: Optional[_AsyncLockHolder] = None,
     ) -> Union[bool, Awaitable[bool]]:
         """Try acquiring an item with name & weight
         Return true on success, false on failure
@@ -665,7 +754,7 @@ class Limiter:
                 if not _force_async and not _allow_async_result:
                     self._cleanup_awaitable(item)
                     raise RuntimeError(f"Can't use async bucket with sync {_sync_context}")
-                return self._acquire_co(item, blocking=blocking, _force_async=_force_async, deadline=deadline)
+                return self._acquire_co(item, blocking=blocking, _force_async=_force_async, deadline=deadline, _async_lock=_async_lock)
 
             assert isinstance(item, RateItem)
 
@@ -674,7 +763,7 @@ class Limiter:
                 if not _force_async and not _allow_async_result:
                     self._cleanup_awaitable(bucket)
                     raise RuntimeError(f"Can't use async bucket with sync {_sync_context}")
-                return self._acquire_co(item, bucket, blocking=blocking, _force_async=_force_async, deadline=deadline)
+                return self._acquire_co(item, bucket, blocking=blocking, _force_async=_force_async, deadline=deadline, _async_lock=_async_lock)
 
             assert isinstance(bucket, AbstractBucket), f"Invalid bucket: item: {name}"
 
@@ -693,7 +782,7 @@ class Limiter:
                     self._cleanup_awaitable(acquire)
                     raise RuntimeError(f"Can't use async bucket with sync {_sync_context}")
                 return self._handle_async_result(
-                    self._wait_after_async_put(bucket, item, acquire, blocking=blocking, deadline=deadline),
+                    self._wait_after_async_put(bucket, item, acquire, blocking=blocking, deadline=deadline, _async_lock=_async_lock),
                     deadline=deadline,
                 )
 
@@ -706,8 +795,9 @@ class Limiter:
             if _force_async:
                 # Async caller (try_acquire_async) over a sync bucket: keep the
                 # async delay loop (asyncio.sleep). The coroutine runs after this
-                # `with` exits, so the lock is not held during the wait anyway.
-                result = self._delay_waiter(bucket, item, blocking=blocking, _force_async=True, deadline=deadline)
+                # `with` exits, so the thread lock is not held during the wait,
+                # and _async_lock releases the loop-local asyncio.Lock too (#339).
+                result = self._delay_waiter(bucket, item, blocking=blocking, _force_async=True, deadline=deadline, _async_lock=_async_lock)
                 return self._handle_async_result(result, deadline=deadline)
 
             # Sync caller: the first put failed and we will block. Capture the
