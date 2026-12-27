@@ -148,7 +148,7 @@ jobs:
   publish:
     needs: [check-linux, check-others]
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/master'
     permissions:
       contents: write
       id-token: write
@@ -158,9 +158,49 @@ jobs:
         with:
           name: dist
           path: dist
+      - name: Check whether version is already published
+        id: version_check
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import glob
+          import os
+          import re
+          import urllib.error
+          import urllib.request
+
+          files = sorted(glob.glob("dist/*"))
+          if not files:
+              raise SystemExit("no distribution files found")
+
+          name = version = None
+          for path in files:
+              base = os.path.basename(path)
+              if base.endswith(".whl"):
+                  parts = base[:-4].split("-")
+                  name, version = parts[0], parts[1]
+                  break
+              match = re.match(r"^(.+)-(\d[^-]*)\.tar\.gz$", base)
+              if match:
+                  name, version = match.group(1), match.group(2)
+
+          if not name or not version:
+              raise SystemExit("could not determine package name/version")
+
+          url = f"https://pypi.org/pypi/{name}/{version}/json"
+          try:
+              with urllib.request.urlopen(url, timeout=20) as response:
+                  exists = response.status == 200
+          except urllib.error.HTTPError as error:
+              exists = error.code != 404
+
+          print(f"version={version}")
+          print(f"exists={'true' if exists else 'false'}")
+          PY
       - name: Upload package to PyPI
+        if: steps.version_check.outputs.exists != 'true'
         uses: pypa/gh-action-pypi-publish@release/v1
       - name: Create GitHub Release with build artifacts
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

@@ -118,6 +118,9 @@ build-backend = "hatchling.build"
 [tool.hatch.version]
 source = "uv-dynamic-versioning"
 
+[tool.uv-dynamic-versioning]
+format-jinja = "{% if distance == 0 %}{{ serialize_pep440(base, stage, revision) }}{% else %}{{ bump_version(base) }}{% endif %}"
+
 [tool.hatch.build.targets.sdist]
 include = [
     "pyrate_limiter",

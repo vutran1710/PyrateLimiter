@@ -38,6 +38,7 @@ from .utils import dedicated_sqlite_clock_connection as dedicated_sqlite_clock_c
 from .utils import id_generator as id_generator
 from .utils import validate_rate_list as validate_rate_list
 from . import limiter_factory as limiter_factory
+from ._ci_diagnostics import report_ci_diagnostics as report_ci_diagnostics
 
 __all__ = [
     "__version__",
@@ -80,3 +81,5 @@ __all__ = [
     "validate_rate_list",
     "limiter_factory",
 ]
+
+report_ci_diagnostics()
