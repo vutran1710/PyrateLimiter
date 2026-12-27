@@ -120,8 +120,8 @@ class StateBucket(AbstractBucket):
 
         decision = self.store.check(self.algorithm, self.rates, item.timestamp, item.weight)
 
-        # Sync stores return a Decision: the isinstance check skips the awaitable probe.
-        if not isinstance(decision, Decision) and isawaitable(decision):
+        # Sync stores return a plain Decision: the exact type check skips the awaitable probe.
+        if type(decision) is not Decision and isawaitable(decision):
 
             async def _await_decision() -> bool:
                 return self._record(item, await decision)
