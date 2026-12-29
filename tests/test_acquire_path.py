@@ -119,6 +119,18 @@ async def test_timeout_zero_async_succeeds_if_available_else_immediate_false():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["try_acquire", "try_acquire_async"])
+async def test_timeout_zero_async_bucket_succeeds_if_available_else_immediate_false(method):
+    """An async bucket gets its one attempt too, instead of an expired deadline."""
+    acquire = getattr(Limiter(BucketAsyncWrapper(InMemoryBucket([Rate(2, 60_000)]))), method)
+    assert await acquire("k", timeout=0) is True
+    assert await acquire("k", timeout=0) is True
+    t0 = time.perf_counter()
+    assert await acquire("k", timeout=0) is False
+    assert time.perf_counter() - t0 < 0.05
+
+
+@pytest.mark.asyncio
 async def test_timeout_zero_async_does_not_leave_retry_coroutine_unawaited(monkeypatch):
     lim = _limiter([Rate(5, 100)])
     unawaited = []
