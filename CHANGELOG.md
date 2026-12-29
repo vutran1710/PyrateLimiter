@@ -40,6 +40,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   its connection open after `limiter.close()`, and
   `with BucketAsyncWrapper(bucket):` did the same. The wrapper now closes the
   bucket it wraps.
+- **`timeout=0` never acquired from an async bucket**, or through a factory
+  with an async `get()` or `wrap_item()`. The zero deadline had already passed
+  when the awaitable was first checked, so `try_acquire` and
+  `try_acquire_async` returned `False` on an empty bucket. The bucket now gets
+  one attempt, the same as `blocking=False`.
 
 ## [4.6.0]
 

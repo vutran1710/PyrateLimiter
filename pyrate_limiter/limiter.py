@@ -647,6 +647,11 @@ class Limiter:
         Return true on success, false on failure
         """
 
+        if timeout == 0:
+            # One attempt, no waiting. As a deadline it would already have passed
+            # when an async bucket's put() is awaited, denying it without trying.
+            blocking, timeout = False, -1
+
         deadline: Optional[float] = monotonic() + timeout if timeout != -1 else None
 
         with combined_lock(self.lock, blocking=blocking, timeout=timeout):
