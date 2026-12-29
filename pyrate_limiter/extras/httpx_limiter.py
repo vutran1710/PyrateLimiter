@@ -50,7 +50,7 @@ class RateLimiterTransport(HTTPTransport):
         :class:`httpx.Response`
             The HTTP response.
         """
-        self.limiter.try_acquire(__name__)
+        self.limiter._try_acquire(__name__, 1, blocking=True, _allow_async_result=False, _sync_context="transport")
 
         logger.debug("Acquired lock")
         return super().handle_request(request, **kwargs)
