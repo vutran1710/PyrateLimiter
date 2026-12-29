@@ -71,16 +71,14 @@ class AbstractBucket(ABC):
         Every put() path must funnel through here - including trivial admits -
         so a previous denial can never stay visible.
         """
-        failing_rate = self.failing_rate = decision.failing_rate
-        retry_after_ms = decision.retry_after_ms
+        self.failing_rate = decision.failing_rate
 
-        if retry_after_ms is None:
+        if decision.retry_after_ms is None:
             self._last_wait = None
         else:
-            self._last_wait = (item.weight, item.timestamp + retry_after_ms)
+            self._last_wait = (item.weight, item.timestamp + decision.retry_after_ms)
 
-        # Same as decision.allowed, without the property call.
-        return failing_rate is None
+        return decision.allowed
 
     def _recorded_wait(self, item: RateItem) -> Optional[int]:
         """Last put()'s retry-after, if it was for this same weight."""
