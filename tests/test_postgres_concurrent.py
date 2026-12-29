@@ -2,7 +2,7 @@ import threading
 
 import pytest
 
-from pyrate_limiter import Duration, PostgresBucket, Rate
+from pyrate_limiter import Duration, FixedWindow, PostgresBucket, Rate
 from pyrate_limiter.abstracts import RateItem
 
 
@@ -266,6 +266,31 @@ def test_put_weight_above_smallint_range(postgres_pool):
     try:
         assert bucket.put(RateItem("item", bucket.now(), weight=40_000))
         assert bucket.count() == 40_000
+    finally:
+        with postgres_pool.connection() as conn:
+            conn.execute(f"DROP TABLE IF EXISTS ratelimit___{table}")
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize("make_algorithm", [FixedWindow, None], ids=["fixed_window", "sliding_window"])
+def test_put_that_loses_the_table_lock_waits_zero(postgres_pool, make_algorithm):
+    """A put that finds the table locked by another writer is denied for
+    contention, not a full window. The wait it reports must not depend on the
+    algorithm: under FixedWindow it used to be the rest of the window, so a
+    blocking acquire on an empty bucket slept until the window reset."""
+    from pyrate_limiter import id_generator
+
+    table = f"test_lock_{id_generator()}"
+    algorithm = make_algorithm() if make_algorithm else None
+    bucket = PostgresBucket(postgres_pool, table, [Rate(100, Duration.HOUR)], algorithm=algorithm)
+    try:
+        with postgres_pool.connection() as holder:
+            holder.execute(f"LOCK TABLE ratelimit___{table} IN EXCLUSIVE MODE")
+            item = RateItem("item", bucket.now())
+            assert bucket.put(item) is False
+
+        assert bucket.count() == 0
+        assert bucket.waiting(item) == 0
     finally:
         with postgres_pool.connection() as conn:
             conn.execute(f"DROP TABLE IF EXISTS ratelimit___{table}")

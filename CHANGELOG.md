@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   stamps items with its own `MonotonicClock` is unchanged. (#343)
 
 ### Fixed
+- **`PostgresBucket` with `FixedWindow` waited out the whole window after a
+  lock conflict.** A `put()` that finds the table locked by another writer is
+  denied without a wait recorded, so `waiting()` fell back to the algorithm.
+  For `FixedWindow` that is the rest of the current window, so a blocking
+  `try_acquire()` on an empty bucket could sleep for most of an hour. A lost
+  lock now records a zero wait, so the limiter retries after `buffer_ms`, and
+  `put_decision()` reports `retry_after_ms=0` for it instead of `None`.
 - **`PostgresBucket` could not take a weight above 32767.** The table stored
   `weight` as `SMALLINT`, so `put()` with a larger weight (a token or byte
   budget, for example) failed with `smallint out of range`. New tables use

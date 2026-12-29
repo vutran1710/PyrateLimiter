@@ -156,8 +156,10 @@ class PostgresBucket(AbstractBucket):
                 conn.execute(self._q_lock)
             except LockNotAvailable:
                 logger.debug("LockNotAvailable")
-                # Contention, not a full window - no meaningful wait to record.
-                self._record(item, Decision(failing_rate=self.rates[0]))
+                # Contention, not a full window: record a zero wait so the
+                # limiter retries soon. Left unset, waiting() derives one from
+                # the algorithm, and FixedWindow's is the rest of the window.
+                self._record(item, Decision(failing_rate=self.rates[0], retry_after_ms=0))
                 return False
 
             params = [self._algorithm.window_start(rate, item.timestamp) / 1000 for rate in self.rates]
