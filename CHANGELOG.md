@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   stamps items with its own `MonotonicClock` is unchanged. (#343)
 
 ### Fixed
+- **`as_decorator` treated an async generator function as a sync function.**
+  Waiting for a permit used `time.sleep()` and blocked the event loop, and an
+  async bucket raised `Can't use async bucket with sync decorator`. It now
+  acquires with `try_acquire_async()`. The permit is still taken once per call, but
+  when iteration starts instead of when the function is called.
 - **`PostgresBucket` with `FixedWindow` waited out the whole window after a
   lock conflict.** A `put()` that finds the table locked by another writer is
   denied without a wait recorded, so `waiting()` fell back to the algorithm.

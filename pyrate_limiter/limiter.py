@@ -4,7 +4,7 @@ import asyncio
 import logging
 from contextlib import contextmanager
 from functools import wraps
-from inspect import isawaitable, iscoroutine, iscoroutinefunction
+from inspect import isasyncgenfunction, isawaitable, iscoroutine, iscoroutinefunction
 from threading import RLock, local
 from time import monotonic, sleep
 from typing import Any, AsyncIterable, AsyncIterator, Awaitable, Callable, Iterable, Iterator, List, Optional, Protocol, Tuple, TypeVar, Union
@@ -738,6 +738,34 @@ class Limiter:
                         # the configured rate(s) - not on a transient delay.
                         raise RuntimeError(f"Rate limit for {name!r} can never admit weight={weight}; call denied.")
                     return await func(*args, **kwargs)
+
+                return wrapper
+            elif isasyncgenfunction(func):
+
+                @wraps(func)
+                async def wrapper(*args, **kwargs):
+                    # Calling an async generator function cannot await, so the
+                    # call's one permit is taken when iteration starts.
+                    if not await self.try_acquire_async(name=name, weight=weight):
+                        raise RuntimeError(f"Rate limit for {name!r} can never admit weight={weight}; call denied.")
+
+                    source = func(*args, **kwargs)
+                    try:
+                        value = await anext(source)
+                        while True:
+                            try:
+                                sent = yield value
+                            except GeneratorExit:
+                                raise
+                            except BaseException as exc:
+                                # e.g. from asynccontextmanager
+                                value = await source.athrow(exc)
+                            else:
+                                value = await source.asend(sent)
+                    except StopAsyncIteration:
+                        return
+                    finally:
+                        await source.aclose()
 
                 return wrapper
             else:
