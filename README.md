@@ -389,6 +389,8 @@ async def handle_something_async(*args, **kwargs):
     ...
 ```
 
+An async generator function takes its permit once per call, when iteration starts.
+
 ### Context manager
 
 `Limiter` releases its resources (background leak tasks, connections) on exit:
