@@ -13,52 +13,58 @@ class Duration(Enum):
     DAY = 1000 * 60 * 60 * 24
     WEEK = 1000 * 60 * 60 * 24 * 7
 
+    # `_value_` is the plain attribute behind Enum's `value` property: the
+    # same number without the descriptor lookup on every arithmetic call.
     def __mul__(self, mutiplier: float) -> int:
-        return int(self.value * mutiplier)
+        return int(self._value_ * mutiplier)
 
     def __rmul__(self, multiplier: float) -> int:
         return self.__mul__(multiplier)
 
     def __add__(self, another_duration: Union["Duration", int]) -> int:
-        return self.value + int(another_duration)
+        return self._value_ + int(another_duration)
 
     def __radd__(self, another_duration: Union["Duration", int]) -> int:
         return self.__add__(another_duration)
 
     def __int__(self) -> int:
-        return self.value
+        return self._value_
 
     def __eq__(self, duration: object) -> bool:
         if not isinstance(duration, (Duration, int)):
             return NotImplemented
 
-        return self.value == int(duration)
+        return self._value_ == int(duration)
 
     def __hash__(self) -> int:
         # Equal to its value in milliseconds (see __eq__), so it hashes like it
-        return hash(self.value)
+        return hash(self._value_)
 
     @staticmethod
     def readable(value: int) -> str:
-        if value < Duration.SECOND.value:
+        if value < 1000:
             return f"{value}ms"
 
-        # Each unit, its suffix and the unit above it
-        notes = [
-            (Duration.SECOND, "s", Duration.MINUTE),
-            (Duration.MINUTE, "m", Duration.HOUR),
-            (Duration.HOUR, "h", Duration.DAY),
-            (Duration.DAY, "d", Duration.WEEK),
-        ]
-
-        for note, shorten, larger in notes:
-            decimal_value = value / note.value
+        for unit, shorten, ratio in _READABLE_NOTES:
+            decimal_value = value / unit
 
             # Rounded to one decimal, 59,999 ms is 60.0s, a whole minute: it is read in the unit above
-            if round(decimal_value, 1) < larger.value / note.value:
+            if round(decimal_value, 1) < ratio:
                 return f"{decimal_value:0.1f}{shorten}"  # noqa: E231
 
-        return f"{value / Duration.WEEK.value:0.1f}w"  # noqa: E231
+        return f"{value / Duration.WEEK._value_:0.1f}w"  # noqa: E231
+
+
+# Each unit in ms, its suffix and how many of it make the unit above
+_READABLE_NOTES = tuple(
+    (note.value, shorten, larger.value / note.value)
+    for note, shorten, larger in (
+        (Duration.SECOND, "s", Duration.MINUTE),
+        (Duration.MINUTE, "m", Duration.HOUR),
+        (Duration.HOUR, "h", Duration.DAY),
+        (Duration.DAY, "d", Duration.WEEK),
+    )
+)
 
 
 class RateItem:

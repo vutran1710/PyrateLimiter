@@ -87,7 +87,7 @@ class InMemoryBucket(AbstractBucket):
                 idx = bisect_right(self.items, item.timestamp, key=_by_timestamp)
                 self.items[idx:idx] = [item] * max(item.weight, 1)
             elif item.weight > 1:
-                self.items.extend([item for _ in range(item.weight)])
+                self.items.extend([item] * item.weight)
             else:
                 self.items.append(item)
 
